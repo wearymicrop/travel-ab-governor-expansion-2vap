@@ -34,6 +34,10 @@ class GovernanceCycleSummary:
     refund_severity: str
     reverted: bool
     revert_ticket: dict[str, Any] | None
+    srm_stock_status: str = ""
+    stock_p_value: float = 1.0
+    new_split_breached: bool = False
+    stock_breached: bool = False
 
 
 @dataclass(frozen=True)

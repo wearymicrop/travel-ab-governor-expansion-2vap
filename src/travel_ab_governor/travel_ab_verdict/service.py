@@ -83,7 +83,9 @@ class TravelAbVerdictService:
 
     def advance_layer_epoch(self, epoch_id: str, expected_lock: int) -> EpochTransitionReceipt:
         """Promote a staged epoch to ACTIVE and invalidate stale orthogonal grid caches."""
-        return self.epochs.advance_epoch(epoch_id, expected_lock)
+        receipt = self.epochs.advance_epoch(epoch_id, expected_lock)
+        self.grid.record_code_version(epoch_id)
+        return receipt
 
     def run_guardrail_cycle(
         self,
@@ -91,6 +93,8 @@ class TravelAbVerdictService:
         epoch_id: str,
         srm_observed_counts: Mapping[str, int],
         arm_refund_telemetry: Mapping[str, Mapping[str, Any]],
+        stock_exposure_counts: Mapping[str, int] | None = None,
+        new_split_counts: Mapping[str, int] | None = None,
     ) -> GovernanceCycleSummary:
         """Run SRM + refund spike checks and trigger automatic WAL rollback if breached."""
         epoch = self.epochs.get_epoch(epoch_id)
@@ -98,10 +102,14 @@ class TravelAbVerdictService:
             raise KeyError(f"EPOCH_NOT_FOUND: {epoch_id}")
 
         plan = self.hasher.build_plan(epoch.layer_id, epoch.layer_salt, epoch.arms)
+        predecessor_weights = self._predecessor_weights(epoch_id)
         srm_report = self.srm.check_srm(
             epoch_id=epoch.epoch_id,
             plan=plan,
             observed_counts=srm_observed_counts,
+            stock_counts=stock_exposure_counts,
+            new_counts=new_split_counts,
+            predecessor_weights=predecessor_weights,
         )
         refund_report = self.refund_watch.inspect_epoch_refunds(epoch, arm_refund_telemetry)
         ticket = self.breaker.evaluate_and_revert(
@@ -132,7 +140,26 @@ class TravelAbVerdictService:
             refund_severity=refund_report.highest_severity,
             reverted=ticket is not None,
             revert_ticket=ticket_dict,
+            srm_stock_status=srm_report.status_code if srm_report.cohort_separation_enabled else "",
+            stock_p_value=srm_report.stock_p_value,
+            new_split_breached=srm_report.new_split_breached,
+            stock_breached=srm_report.stock_breached,
         )
+
+    def _predecessor_weights(self, epoch_id: str) -> dict[str, float]:
+        """Return the predecessor plan's slot counts as stock's expected bucket proportions."""
+        epoch = self.epochs.get_epoch(epoch_id)
+        if epoch is None:
+            return {}
+        predecessor = self.grid.find_predecessor_epoch(epoch)
+        if predecessor is None:
+            return {}
+        pred = self.hasher.build_plan(predecessor.layer_id, predecessor.layer_salt, predecessor.arms)
+        return {r.arm_id: float(r.slot_count) for r in pred.ranges}
+
+    def fetch_migrations(self, *, layer_id: str | None = None, corp_user_id: str | None = None, limit: int = 200):
+        """List append-only cross-arm migration audit records."""
+        return self.grid.fetch_migrations(layer_id=layer_id, corp_user_id=corp_user_id, limit=limit)
 
     def fetch_verdicts(self, limit: int = 50) -> list[VerdictLedgerRow]:
         """List recent persisted traffic split verdicts."""

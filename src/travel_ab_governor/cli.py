@@ -126,16 +126,74 @@ def _exec_guardrail(svc: TravelAbVerdictService, _args: argparse.Namespace) -> d
     return {"mode": "guardrail", "summary": dataclasses.asdict(cycle)}
 
 
+def _exec_expansion(svc: TravelAbVerdictService, args: argparse.Namespace) -> dict[str, Any]:
+    """Demonstrate pure-expansion stickiness: retain expanded-arm users, audit cross-arm moves."""
+    req_doc = read_fixture_json("booking_requests.json")
+    expand_doc = read_fixture_json("expansion_epochs.json")
+    svc.seed_epochs(expand_doc["epochs"])
+    staged = svc.epochs.get_epoch("ep-recall-expand-v2")
+    advance_receipt = None
+    if staged is not None and staged.status == "STAGED":
+        advance_receipt = dataclasses.asdict(
+            svc.advance_layer_epoch("ep-recall-expand-v2", staged.lock_version)
+        )
+    expansion = svc.grid.assess_expansion("ep-recall-expand-v1", "ep-recall-expand-v2")
+    requests = [
+        {
+            "request_id": f"REQ-EXP-{i:03d}",
+            "corp_user_id": f"CORP-EXP-{i:04d}",
+            "route_pair": "SHA-PEK",
+            "cabin_tier": "economy_flex",
+            "request_ts": "2026-12-16T09:00:00Z",
+            "covariate_events": [],
+        }
+        for i in range(int(args.limit))
+    ]
+    verdicts = [dataclasses.asdict(v) for v in svc.split_batch(requests)]
+    layer = "flight_recall_expand_layer"
+    retained = sum(
+        1
+        for v in verdicts
+        for a in v["assignments"]
+        if a["layer_id"] == layer and a["retention_kind"] == "PURE_EXPANSION_STICKY"
+    )
+    return {
+        "mode": "expansion",
+        "epoch_advance": advance_receipt,
+        "expansion": dataclasses.asdict(expansion),
+        "probe_user_count": len(requests),
+        "retained_sticky_count": retained,
+        "verdicts": verdicts,
+        "migrations": [
+            dataclasses.asdict(m) for m in svc.fetch_migrations(layer_id=layer, limit=20)
+        ],
+    }
+
+
+def _exec_migrations(svc: TravelAbVerdictService, args: argparse.Namespace) -> dict[str, Any]:
+    rows = [
+        dataclasses.asdict(m)
+        for m in svc.fetch_migrations(
+            layer_id=args.layer_id,
+            corp_user_id=args.corp_user_id,
+            limit=args.limit,
+        )
+    ]
+    return {"mode": "migrations", "count": len(rows), "migrations": rows}
+
+
 DISPATCH_TABLE: dict[str, Callable[[TravelAbVerdictService, argparse.Namespace], dict[str, Any]]] = {
     "demo": _exec_demo,
     "degraded": _exec_degraded,
     "split": _exec_split,
     "guardrail": _exec_guardrail,
+    "expansion": _exec_expansion,
+    "migrations": _exec_migrations,
 }
 
 
 def make_cli_parser() -> argparse.ArgumentParser:
-    """Build argument parser with demo, degraded, split, and guardrail commands."""
+    """Build argument parser with demo, degraded, split, guardrail, expansion, migrations commands."""
     parser = argparse.ArgumentParser(prog="travel-ab-governor")
     parser.add_argument("--db-path", default=None)
     parser.add_argument("--policy-path", default=None)
@@ -147,6 +205,12 @@ def make_cli_parser() -> argparse.ArgumentParser:
     sp.add_argument("--corp-user-id", required=True)
     sp.add_argument("--route-pair", default="SHA-PEK")
     sub.add_parser("guardrail")
+    ep = sub.add_parser("expansion")
+    ep.add_argument("--limit", type=int, default=200)
+    mp = sub.add_parser("migrations")
+    mp.add_argument("--layer-id", default=None)
+    mp.add_argument("--corp-user-id", default=None)
+    mp.add_argument("--limit", type=int, default=200)
     return parser
 
 

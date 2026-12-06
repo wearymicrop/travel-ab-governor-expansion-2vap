@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 
 class StaleEpochVersionError(RuntimeError):
@@ -108,6 +108,51 @@ class AbEpochStore:
                     reverted_layers_json TEXT NOT NULL,
                     journal_seq INTEGER NOT NULL,
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ab_sticky_pins (
+                    layer_id TEXT NOT NULL,
+                    corp_user_id TEXT NOT NULL,
+                    arm_id TEXT NOT NULL,
+                    pinned_epoch_id TEXT NOT NULL,
+                    source_epoch_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (layer_id, corp_user_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS ab_cross_arm_migration_ledger (
+                    migration_id TEXT PRIMARY KEY,
+                    layer_id TEXT NOT NULL,
+                    corp_user_id TEXT NOT NULL,
+                    from_epoch_id TEXT NOT NULL,
+                    from_arm_id TEXT NOT NULL,
+                    to_epoch_id TEXT NOT NULL,
+                    to_arm_id TEXT NOT NULL,
+                    migration_kind TEXT NOT NULL,
+                    plan_digest TEXT NOT NULL,
+                    detail_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_migration_layer ON ab_cross_arm_migration_ledger (layer_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_migration_user ON ab_cross_arm_migration_ledger (corp_user_id);
+
+                CREATE TRIGGER IF NOT EXISTS trg_migration_no_update
+                BEFORE UPDATE ON ab_cross_arm_migration_ledger
+                BEGIN
+                    SELECT RAISE(ABORT, 'MIGRATION_LEDGER_IMMUTABLE');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_migration_no_delete
+                BEFORE DELETE ON ab_cross_arm_migration_ledger
+                BEGIN
+                    SELECT RAISE(ABORT, 'MIGRATION_LEDGER_IMMUTABLE');
+                END;
+
+                CREATE TABLE IF NOT EXISTS ab_governor_state (
+                    state_key TEXT PRIMARY KEY,
+                    state_value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 );
                 """
             )
@@ -415,5 +460,190 @@ class AbEpochStore:
             rows = db.execute(
                 "SELECT * FROM epoch_wal_journal ORDER BY journal_seq DESC LIMIT ?",
                 (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_state(self, state_key: str) -> str | None:
+        """Read a governor control-plane state string, or None when unset."""
+        with self._tx_conn() as db:
+            row = db.execute(
+                "SELECT state_value FROM ab_governor_state WHERE state_key = ?",
+                (state_key,),
+            ).fetchone()
+        return str(row["state_value"]) if row else None
+
+    def put_state(self, state_key: str, state_value: str) -> None:
+        """Upsert a governor control-plane state string."""
+        stamp = current_utc_z()
+        with self._tx_conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    """
+                    INSERT INTO ab_governor_state (state_key, state_value, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(state_key) DO UPDATE SET
+                        state_value = excluded.state_value,
+                        updated_at = excluded.updated_at
+                    """,
+                    (state_key, state_value, stamp),
+                )
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def get_sticky_pin(self, layer_id: str, corp_user_id: str) -> dict[str, Any] | None:
+        """Fetch the retained-arm pin for one corp unit within a layer."""
+        with self._tx_conn() as db:
+            row = db.execute(
+                "SELECT * FROM ab_sticky_pins WHERE layer_id = ? AND corp_user_id = ?",
+                (layer_id, corp_user_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_sticky_pins_batch(self, layer_id: str, corp_user_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Bulk-fetch sticky arm pins for a batch of corp units in one layer."""
+        ids = sorted({str(uid) for uid in corp_user_ids})
+        if not ids:
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        with self._tx_conn() as db:
+            for chunk_start in range(0, len(ids), 500):
+                chunk = ids[chunk_start : chunk_start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = db.execute(
+                    f"SELECT * FROM ab_sticky_pins WHERE layer_id = ? AND corp_user_id IN ({placeholders})",
+                    (layer_id, *chunk),
+                ).fetchall()
+                for r in rows:
+                    out[str(r["corp_user_id"])] = dict(r)
+        return out
+
+    def put_sticky_pins(self, pins: Sequence[dict[str, Any]]) -> None:
+        """Upsert retained-arm pins; re-pinning carries a user forward across expansions."""
+        stamp = current_utc_z()
+        with self._tx_conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                for pin in pins:
+                    db.execute(
+                        """
+                        INSERT INTO ab_sticky_pins (
+                            layer_id, corp_user_id, arm_id, pinned_epoch_id,
+                            source_epoch_id, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(layer_id, corp_user_id) DO UPDATE SET
+                            arm_id = excluded.arm_id,
+                            pinned_epoch_id = excluded.pinned_epoch_id,
+                            source_epoch_id = excluded.source_epoch_id
+                        """,
+                        (
+                            str(pin["layer_id"]),
+                            str(pin["corp_user_id"]),
+                            str(pin["arm_id"]),
+                            str(pin["pinned_epoch_id"]),
+                            str(pin["source_epoch_id"]),
+                            stamp,
+                        ),
+                    )
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def delete_sticky_pins_for_layer(self, layer_id: str) -> int:
+        """Drop retained-arm pins for a layer once the plan they belong to is invalidated."""
+        with self._tx_conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                res = db.execute("DELETE FROM ab_sticky_pins WHERE layer_id = ?", (layer_id,))
+                db.execute("COMMIT")
+                return int(res.rowcount)
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def list_sticky_pins(self, layer_id: str) -> list[dict[str, Any]]:
+        """List all retained-arm pins for a layer, ordered for deterministic replay."""
+        with self._tx_conn() as db:
+            rows = db.execute(
+                "SELECT * FROM ab_sticky_pins WHERE layer_id = ? ORDER BY corp_user_id ASC",
+                (layer_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_sticky_pins(self, keys: Sequence[tuple[str, str]]) -> int:
+        """Delete specific (layer_id, corp_user_id) pins; returns rows removed."""
+        if not keys:
+            return 0
+        removed = 0
+        with self._tx_conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                for layer_id, corp_user_id in keys:
+                    res = db.execute(
+                        "DELETE FROM ab_sticky_pins WHERE layer_id = ? AND corp_user_id = ?",
+                        (str(layer_id), str(corp_user_id)),
+                    )
+                    removed += int(res.rowcount)
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+        return removed
+
+    def append_migration(self, entry: dict[str, Any]) -> None:
+        """Append one cross-arm migration record; ledger rows are never updated or deleted."""
+        stamp = current_utc_z()
+        with self._tx_conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    """
+                    INSERT OR IGNORE INTO ab_cross_arm_migration_ledger (
+                        migration_id, layer_id, corp_user_id, from_epoch_id, from_arm_id,
+                        to_epoch_id, to_arm_id, migration_kind, plan_digest, detail_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(entry["migration_id"]),
+                        str(entry["layer_id"]),
+                        str(entry["corp_user_id"]),
+                        str(entry["from_epoch_id"]),
+                        str(entry["from_arm_id"]),
+                        str(entry["to_epoch_id"]),
+                        str(entry["to_arm_id"]),
+                        str(entry["migration_kind"]),
+                        str(entry.get("plan_digest", "")),
+                        json.dumps(entry.get("detail", {}), sort_keys=True),
+                        stamp,
+                    ),
+                )
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def read_migrations(
+        self,
+        layer_id: str | None = None,
+        corp_user_id: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Read cross-arm migration audit rows, newest first."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if layer_id is not None:
+            clauses.append("layer_id = ?")
+            params.append(layer_id)
+        if corp_user_id is not None:
+            clauses.append("corp_user_id = ?")
+            params.append(corp_user_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._tx_conn() as db:
+            rows = db.execute(
+                f"SELECT * FROM ab_cross_arm_migration_ledger {where} ORDER BY created_at DESC, migration_id DESC LIMIT ?",
+                (*params, limit),
             ).fetchall()
         return [dict(r) for r in rows]

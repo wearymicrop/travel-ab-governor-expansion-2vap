@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from travel_ab_governor.flight_epoch_store.contracts import LayerEpochRecord
 
-from .contracts import PreExperimentCovariate
+from .contracts import ExpansionStickinessPlan, PreExperimentCovariate
 
 
 def _parse_ts(ts: str) -> datetime:
@@ -147,3 +147,79 @@ def select_mutually_exclusive_domain(corp_user_id: str, domains: Sequence[str]) 
     digest = hashlib.sha256(f"domain_mutex::{corp_user_id}".encode("utf-8")).digest()
     idx = int.from_bytes(digest[:4], "big") % len(ordered)
     return ordered[idx]
+
+
+def windows_are_contiguous(predecessor: LayerEpochRecord, successor: LayerEpochRecord) -> bool:
+    """Return True when successor starts exactly at predecessor's half-open window end."""
+    try:
+        return _parse_ts(predecessor.effective_to) == _parse_ts(successor.effective_from)
+    except ValueError:
+        return False
+
+
+def assess_expansion_stickiness(
+    *,
+    predecessor: LayerEpochRecord,
+    successor: LayerEpochRecord,
+    predecessor_slots: Mapping[str, int],
+    successor_slots: Mapping[str, int],
+    code_version_changed: bool = False,
+) -> ExpansionStickinessPlan:
+    """Classify successor as a pure quota expansion that justifies retaining expanded-arm users."""
+    predecessor_arms = {a.arm_id for a in predecessor.arms}
+    successor_by_id = {a.arm_id: a for a in successor.arms}
+    inherited = tuple(sorted(predecessor_arms & set(successor_by_id)))
+    removed = tuple(sorted(predecessor_arms - set(successor_by_id)))
+    expanded = tuple(
+        arm_id
+        for arm_id in inherited
+        if successor_slots.get(arm_id, 0) > predecessor_slots.get(arm_id, 0)
+    )
+    added = tuple(sorted(set(successor_by_id) - predecessor_arms))
+    window_contiguous = windows_are_contiguous(predecessor, successor)
+    same_domain = predecessor.domain_id == successor.domain_id
+    same_salt = predecessor.layer_salt == successor.layer_salt
+    same_layer = predecessor.layer_id == successor.layer_id
+
+    reasons: list[str] = []
+    if not same_layer:
+        reasons.append("LAYER_CHANGED")
+    if not same_domain:
+        reasons.append("DOMAIN_CHANGED")
+    if not same_salt:
+        reasons.append("LAYER_SALT_CHANGED")
+    if not window_contiguous:
+        reasons.append("EPOCH_WINDOW_NOT_CONTIGUOUS")
+    if removed:
+        reasons.append(f"ARMS_REMOVED:{','.join(removed)}")
+    if code_version_changed:
+        reasons.append("CODE_VERSION_CHANGED")
+    if not expanded and not added:
+        reasons.append("NO_ARM_EXPANDED")
+
+    pure = not reasons
+    return ExpansionStickinessPlan(
+        layer_id=successor.layer_id,
+        predecessor_epoch_id=predecessor.epoch_id,
+        successor_epoch_id=successor.epoch_id,
+        pure_expansion=pure,
+        window_contiguous=window_contiguous,
+        code_version_changed=code_version_changed,
+        expanded_arms=expanded if pure else (),
+        inherited_arms=inherited,
+        successor_effective_from=successor.effective_from,
+        successor_effective_to=successor.effective_to,
+        reason="PURE_EXPANSION" if pure else ";".join(reasons),
+    )
+
+
+def build_migration_id(
+    layer_id: str,
+    corp_user_id: str,
+    from_epoch_id: str,
+    to_epoch_id: str,
+    migration_kind: str,
+) -> str:
+    """Generate a deterministic append-only ID for one cross-arm migration record."""
+    raw = f"{layer_id}|{corp_user_id}|{from_epoch_id}|{to_epoch_id}|{migration_kind}"
+    return f"MIG-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]}"

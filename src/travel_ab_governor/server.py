@@ -31,6 +31,7 @@ class GovernorRouter:
         ("POST", r"^/api/split$", "_post_split"),
         ("POST", r"^/api/guardrail/evaluate$", "_post_guardrail"),
         ("GET", r"^/api/verdicts$", "_get_verdicts"),
+        ("GET", r"^/api/migrations$", "_get_migrations"),
     )
 
     def __init__(self, governor: TravelAbVerdictService) -> None:
@@ -96,8 +97,21 @@ class GovernorRouter:
             epoch_id=str(body["epoch_id"]),
             srm_observed_counts=body.get("srm_observed_counts", {}),
             arm_refund_telemetry=body.get("arm_refund_telemetry", {}),
+            stock_exposure_counts=body.get("stock_exposure_counts"),
+            new_split_counts=body.get("new_split_counts"),
         )
         return HTTPStatus.OK, {"summary": dataclasses.asdict(summary)}
+
+    def _get_migrations(self, _body: dict[str, Any], query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+        rows = [
+            dataclasses.asdict(r)
+            for r in self.governor.fetch_migrations(
+                layer_id=query.get("layer_id", [None])[0],
+                corp_user_id=query.get("corp_user_id", [None])[0],
+                limit=int(query.get("limit", ["200"])[0]),
+            )
+        ]
+        return HTTPStatus.OK, {"count": len(rows), "migrations": rows}
 
     def _get_verdicts(self, _body: dict[str, Any], query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
         limit = int(query.get("limit", ["50"])[0])

@@ -55,6 +55,42 @@ class LayerRoutingDecision:
     is_control: bool
     reverted_fallback: bool
     plan_digest: str
+    retained_from_epoch_id: str | None = None
+    retention_kind: str = "NONE"
+    fallback_cause: str = "NONE"
+
+
+@dataclass(frozen=True)
+class CrossArmMigrationRecord:
+    """Immutable audit record for a corp unit whose arm changed between two epochs."""
+
+    migration_id: str
+    layer_id: str
+    corp_user_id: str
+    from_epoch_id: str
+    from_arm_id: str
+    to_epoch_id: str
+    to_arm_id: str
+    migration_kind: str
+    plan_digest: str
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ExpansionStickinessPlan:
+    """Result of checking whether a new epoch is a pure traffic expansion of its predecessor."""
+
+    layer_id: str
+    predecessor_epoch_id: str
+    successor_epoch_id: str
+    pure_expansion: bool
+    window_contiguous: bool
+    code_version_changed: bool
+    expanded_arms: tuple[str, ...]
+    inherited_arms: tuple[str, ...]
+    successor_effective_from: str
+    successor_effective_to: str
+    reason: str
 
 
 @dataclass(frozen=True)

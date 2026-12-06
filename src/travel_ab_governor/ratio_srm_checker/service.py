@@ -30,6 +30,9 @@ class RatioSrmCheckerService:
         epoch_id: str,
         plan: LayerAllocationPlan,
         observed_counts: Mapping[str, int],
+        stock_counts: Mapping[str, int] | None = None,
+        new_counts: Mapping[str, int] | None = None,
+        predecessor_weights: Mapping[str, float | int] | None = None,
     ) -> SrmCheckReport:
         """Evaluate chi-square SRM p-value against planned Hamilton slots."""
         return evaluate_srm(
@@ -38,6 +41,9 @@ class RatioSrmCheckerService:
             observed_counts=observed_counts,
             alpha=self.p_value_alpha,
             min_total_exposures=self.min_total_exposures,
+            stock_counts=stock_counts,
+            new_counts=new_counts,
+            predecessor_weights=predecessor_weights,
         )
 
     def summarize_arm_metric(self, arm_id: str, observations: Sequence[float]) -> WelfordMetricSummary:

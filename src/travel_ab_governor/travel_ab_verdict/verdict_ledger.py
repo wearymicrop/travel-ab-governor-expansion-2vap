@@ -30,6 +30,9 @@ def commit_split_verdict(store: AbEpochStore, snapshot: OrthoGridSnapshot) -> Tr
             "slot": d.slot,
             "is_control": d.is_control,
             "reverted_fallback": d.reverted_fallback,
+            "retained_from_epoch_id": d.retained_from_epoch_id,
+            "retention_kind": d.retention_kind,
+            "fallback_cause": d.fallback_cause,
         }
         for d in snapshot.decisions
     ]
