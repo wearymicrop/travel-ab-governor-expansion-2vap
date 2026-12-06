@@ -1,0 +1,13 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "travel_ab_governor"
+version = "0.1.0"
+description = "Business travel flight and hotel recommendation orthogonal experiment splitting and circuit-breaker governor"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+travel-ab-governor = "travel_ab_governor.cli:main"

@@ -1,0 +1,46 @@
+{
+  "request_batch_id": "corp-booking-20261205-am",
+  "requests": [
+    {
+      "request_id": "REQ-TRV-101",
+      "corp_user_id": "CORP-ACME-001",
+      "route_pair": "SHA-PEK",
+      "cabin_tier": "economy_flex",
+      "request_ts": "2026-12-05T09:10:00Z",
+      "covariate_events": [
+        {"event_ts": "2026-11-20T10:00:00Z", "order_amount_cny": 1280.0, "refunded": false},
+        {"event_ts": "2026-11-25T14:30:00Z", "order_amount_cny": 1540.0, "refunded": false},
+        {"event_ts": "2026-12-05T09:30:00Z", "order_amount_cny": 9999.0, "refunded": true}
+      ]
+    },
+    {
+      "request_id": "REQ-TRV-102",
+      "corp_user_id": "CORP-BETA-009",
+      "route_pair": "SZX-PVG",
+      "cabin_tier": "business",
+      "request_ts": "2026-12-05T09:12:00Z",
+      "covariate_events": [
+        {"event_ts": "2026-11-18T08:00:00Z", "order_amount_cny": 2650.0, "refunded": true},
+        {"event_ts": "2026-11-28T16:00:00Z", "order_amount_cny": 2410.0, "refunded": false}
+      ]
+    },
+    {
+      "request_id": "REQ-TRV-103",
+      "corp_user_id": "CORP-GAMMA-042",
+      "route_pair": "CTU-HGH",
+      "cabin_tier": "economy",
+      "request_ts": "2026-12-05T09:15:00Z",
+      "covariate_events": [
+        {"event_ts": "2026-11-22T11:00:00Z", "order_amount_cny": 980.0, "refunded": false}
+      ]
+    },
+    {
+      "request_id": "REQ-TRV-104",
+      "corp_user_id": "CORP-DELTA-077",
+      "route_pair": "CAN-PEK",
+      "cabin_tier": "economy_flex",
+      "request_ts": "2026-12-05T09:18:00Z",
+      "covariate_events": []
+    }
+  ]
+}

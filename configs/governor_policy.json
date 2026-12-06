@@ -1,0 +1,22 @@
+{
+  "code_version": "2026.12.02",
+  "governor_id": "corp-travel-ab-v3",
+  "total_slots": 10000,
+  "srm": {
+    "p_value_alpha": 0.001,
+    "min_total_exposures": 30,
+    "variance_eps": 1e-9
+  },
+  "refund_guard": {
+    "z_score_warn": 2.0,
+    "z_score_breach": 3.0,
+    "absolute_rate_cap": 0.25,
+    "min_arm_bookings": 20,
+    "log_odds_clip": 500.0
+  },
+  "breaker": {
+    "auto_revert_on_srm": true,
+    "auto_revert_on_refund_breach": true,
+    "cooldown_seconds": 300
+  }
+}

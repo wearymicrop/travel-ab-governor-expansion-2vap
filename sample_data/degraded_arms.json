@@ -1,0 +1,25 @@
+{
+  "epoch_id": "ep-recall-v1",
+  "srm_observed_counts": {
+    "control": 500,
+    "semantic_bundle_v1": 120,
+    "direct_fare_boost": 380
+  },
+  "arm_refund_telemetry": {
+    "control": {
+      "bookings": 400,
+      "refunds": 24,
+      "order_amounts_cny": [100520.0, 100521.0, 100519.0, 100520.5, 100519.5]
+    },
+    "semantic_bundle_v1": {
+      "bookings": 350,
+      "refunds": 112,
+      "order_amounts_cny": [100400.0, 100400.0, 100400.0]
+    },
+    "direct_fare_boost": {
+      "bookings": 0,
+      "refunds": 0,
+      "order_amounts_cny": []
+    }
+  }
+}

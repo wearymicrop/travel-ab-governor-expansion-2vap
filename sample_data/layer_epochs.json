@@ -1,0 +1,45 @@
+{
+  "epochs": [
+    {
+      "epoch_id": "ep-recall-v1",
+      "layer_id": "flight_recall_layer",
+      "domain_id": "core_booking_domain",
+      "layer_salt": "salt-recall-2026w49",
+      "status": "ACTIVE",
+      "effective_from": "2026-12-01T00:00:00Z",
+      "effective_to": "2026-12-15T00:00:00Z",
+      "arms": [
+        {"arm_id": "control", "weight": 0.3333, "is_control": true},
+        {"arm_id": "semantic_bundle_v1", "weight": 0.3333, "is_control": false},
+        {"arm_id": "direct_fare_boost", "weight": 0.3334, "is_control": false}
+      ]
+    },
+    {
+      "epoch_id": "ep-hotel-rank-v1",
+      "layer_id": "hotel_bundle_layer",
+      "domain_id": "core_booking_domain",
+      "layer_salt": "salt-hotel-2026w49",
+      "status": "ACTIVE",
+      "effective_from": "2026-12-01T00:00:00Z",
+      "effective_to": "2026-12-20T00:00:00Z",
+      "arms": [
+        {"arm_id": "control", "weight": 0.50, "is_control": true},
+        {"arm_id": "near_airport_rerank", "weight": 0.50, "is_control": false}
+      ]
+    },
+    {
+      "epoch_id": "ep-recall-v2",
+      "layer_id": "flight_recall_layer",
+      "domain_id": "core_booking_domain",
+      "layer_salt": "salt-recall-2026w51",
+      "status": "STAGED",
+      "effective_from": "2026-12-15T00:00:00Z",
+      "effective_to": "2027-01-15T00:00:00Z",
+      "arms": [
+        {"arm_id": "control", "weight": 0.40, "is_control": true},
+        {"arm_id": "semantic_bundle_v2", "weight": 0.30, "is_control": false},
+        {"arm_id": "low_refund_ranker", "weight": 0.30, "is_control": false}
+      ]
+    }
+  ]
+}
